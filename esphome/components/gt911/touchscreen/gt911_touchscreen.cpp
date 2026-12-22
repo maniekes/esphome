@@ -4,6 +4,10 @@
 #include "esphome/core/log.h"
 #include "esphome/core/gpio.h"
 
+#ifdef USE_GT911_AUTO_SLEEP
+#include <driver/gpio.h>
+#endif
+
 namespace esphome::gt911 {
 
 ESPHOME_LOG_TAG(TAG, "gt911.touchscreen");
@@ -29,6 +33,10 @@ static constexpr uint32_t RESET_LOW_MS = 10;
 static constexpr uint32_t RESET_SETTLE_MS = 5 + 50 + 1;
 
 void GT911Touchscreen::setup() {
+#ifdef USE_GT911_AUTO_SLEEP
+  if (this->auto_sleep_)
+    this->interrupt_pin_->digital_write(false);  // Preload LOW before GPIO setup releases the hold.
+#endif
   if (this->reset_pin_ != nullptr) {
     this->reset_pin_->setup();
     this->reset_pin_->digital_write(false);
@@ -150,6 +158,22 @@ void GT911Touchscreen::sleep() {
   this->disable_loop();
   ESP_LOGI(TAG, "GT911 sleep command acknowledged; touch polling and interrupts stopped");
 }
+
+#ifdef USE_GT911_AUTO_SLEEP
+void GT911Touchscreen::on_safe_shutdown() {
+  if (!this->auto_sleep_ || !this->setup_done_ || this->is_failed())
+    return;
+  this->sleep();
+  if (!this->sleeping_)
+    this->sleep();  // A transient bus failure still gets one retry before powerdown.
+  if (this->sleeping_) {
+    const auto pin = static_cast<InternalGPIOPin *>(this->interrupt_pin_)->get_pin_num();
+    const auto err = gpio_hold_en(pin);
+    if (err != ESP_OK)
+      ESP_LOGW(TAG, "Could not hold GT911 INT low on GPIO %d: %s", pin, esp_err_to_name(err));
+  }
+}
+#endif
 
 void GT911Touchscreen::update_touches() {
   this->skip_update_ = true;  // skip send touch events by default, set to false after successful error checks

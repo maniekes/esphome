@@ -21,6 +21,10 @@ class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CD
   void dump_config() override;
   bool can_proceed() override { return this->setup_done_; }
   void sleep();
+#ifdef USE_GT911_AUTO_SLEEP
+  void set_auto_sleep(bool enabled) { this->auto_sleep_ = enabled; }
+  void on_safe_shutdown() override;
+#endif
 
   /// Set a interrupt pin (supports hardware interrupts or expander connected).
   void set_interrupt_pin(GPIOPin *pin) { this->interrupt_pin_ = pin; }
@@ -44,6 +48,9 @@ class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CD
   bool setup_done_{false};
   bool sleep_requested_{false};
   bool sleeping_{false};
+#ifdef USE_GT911_AUTO_SLEEP
+  bool auto_sleep_{false};
+#endif
 
   GPIOPin *interrupt_pin_{nullptr};
   GPIOPin *reset_pin_{nullptr};
