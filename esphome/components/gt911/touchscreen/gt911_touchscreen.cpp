@@ -4,7 +4,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/gpio.h"
 
-#ifdef USE_GT911_AUTO_SLEEP
+#if defined(USE_GT911_AUTO_SLEEP) && defined(USE_ESP32)
 #include <driver/gpio.h>
 #endif
 
@@ -18,7 +18,7 @@ static const uint8_t GET_TOUCH_STATE[2] = {0x81, 0x4E};
 static const uint8_t CLEAR_TOUCH_STATE[3] = {0x81, 0x4E, 0x00};
 static const uint8_t GET_TOUCHES[2] = {0x81, 0x4F};
 static const uint8_t GET_SWITCHES[2] = {0x80, 0x4D};
-static const uint8_t GO_SLEEP[3] = {0x80, 0x40, 0x05};
+static constexpr uint8_t GO_SLEEP[3] = {0x80, 0x40, 0x05};
 static const uint8_t GET_MAX_VALUES[2] = {0x80, 0x48};
 static const size_t MAX_TOUCHES = 5;  // max number of possible touches reported
 static const size_t MAX_BUTTONS = 4;  // max number of buttons scanned
@@ -31,6 +31,9 @@ static const size_t MAX_BUTTONS = 4;  // max number of buttons scanned
 // T3 + T4 pass before INT is handed back to the chip as its interrupt output
 static constexpr uint32_t RESET_LOW_MS = 10;
 static constexpr uint32_t RESET_SETTLE_MS = 5 + 50 + 1;
+static constexpr uint32_t WAKE_PULSE_MS = 3;
+static constexpr uint32_t WAKE_SETTLE_MS = 60;
+static constexpr uint32_t SLEEP_INT_LOW_MS = 5;
 
 void GT911Touchscreen::setup() {
 #ifdef USE_GT911_AUTO_SLEEP
@@ -51,14 +54,14 @@ void GT911Touchscreen::setup() {
     });
     return;
   }
-  if (this->interrupt_pin_ != nullptr) {
+  if (this->wake_on_setup_ && this->interrupt_pin_ != nullptr) {
     // MCU deep sleep does not power-cycle GT911. Wake it before reading configuration.
     this->interrupt_pin_->setup();
     this->interrupt_pin_->pin_mode(gpio::FLAG_OUTPUT);
     this->interrupt_pin_->digital_write(true);
-    delay(3);
+    delay(WAKE_PULSE_MS);
     this->interrupt_pin_->pin_mode(gpio::FLAG_INPUT);
-    this->set_timeout(60, [this] { this->setup_internal_(); });
+    this->set_timeout(WAKE_SETTLE_MS, [this] { this->setup_internal_(); });
     return;
   }
   this->setup_internal_();
@@ -144,10 +147,14 @@ void GT911Touchscreen::sleep() {
     this->interrupt_pin_->pin_mode(gpio::FLAG_OUTPUT);
     this->interrupt_pin_->digital_write(false);
   }
-  delay(5);
+  this->send_sleep_command_();
+}
+
+void GT911Touchscreen::send_sleep_command_() {
+  delay(SLEEP_INT_LOW_MS);
   const i2c::ErrorCode err = this->write(GO_SLEEP, sizeof(GO_SLEEP));
   if (err != i2c::ERROR_OK) {
-    ESP_LOGW(TAG, "GT911 sleep write failed (I2C error %d, address 0x%02X); later sleep calls may retry",
+    ESP_LOGW(TAG, "Sleep write failed (I2C error %d, address 0x%02X); touch stays stopped until restart",
              static_cast<int>(err), this->address_);
     this->status_set_warning();
     return;
@@ -165,13 +172,16 @@ void GT911Touchscreen::on_safe_shutdown() {
     return;
   this->sleep();
   if (!this->sleeping_)
-    this->sleep();  // A transient bus failure still gets one retry before powerdown.
+    this->send_sleep_command_();  // INT is already low and the interrupt is detached.
+#ifdef USE_ESP32
   if (this->sleeping_) {
     const auto pin = static_cast<InternalGPIOPin *>(this->interrupt_pin_)->get_pin_num();
     const auto err = gpio_hold_en(pin);
-    if (err != ESP_OK)
+    if (err != ESP_OK) {
       ESP_LOGW(TAG, "Could not hold GT911 INT low on GPIO %d: %s", pin, esp_err_to_name(err));
+    }
   }
+#endif
 }
 #endif
 
@@ -224,6 +234,9 @@ void GT911Touchscreen::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
   LOG_PIN("  Reset Pin: ", this->reset_pin_);
+#ifdef USE_GT911_AUTO_SLEEP
+  ESP_LOGCONFIG(TAG, "  Auto sleep: %s", YESNO(this->auto_sleep_));
+#endif
 }
 
 }  // namespace esphome::gt911

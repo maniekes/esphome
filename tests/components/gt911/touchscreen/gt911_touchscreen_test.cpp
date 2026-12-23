@@ -92,10 +92,54 @@ class RecordingPin final : public GPIOPin {
   std::vector<bool> levels;
 };
 
+TEST_F(GT911SleepTest, DefaultStartupDoesNotDriveInterrupt) {
+  RegisterBus bus;
+  RecordingPin interrupt;
+  GT911Touchscreen hub;
+  hub.set_i2c_bus(&bus);
+  hub.set_i2c_address(0x5D);
+  hub.set_interrupt_pin(&interrupt);
+  hub.setup();
+  EXPECT_TRUE(hub.can_proceed());
+  bus.writes.clear();
+  hub.on_safe_shutdown();
+  EXPECT_TRUE(bus.writes.empty());
+  EXPECT_TRUE(interrupt.levels.empty());
+  EXPECT_EQ(interrupt.flags, gpio::FLAG_INPUT);
+}
+
+TEST_F(GT911SleepTest, ShutdownRetriesOnlyTheCommand) {
+  for (unsigned failures : {0U, 1U, 2U}) {
+    SCOPED_TRACE(failures);
+    RegisterBus bus;
+    RecordingPin interrupt;
+    GT911Touchscreen hub;
+    hub.set_i2c_bus(&bus);
+    hub.set_i2c_address(0x5D);
+    hub.set_interrupt_pin(&interrupt);
+    hub.set_auto_sleep(true);
+    hub.setup();
+    EXPECT_EQ(interrupt.levels, (std::vector<bool>{false, true}));
+    this->run_timers_();
+    ASSERT_TRUE(hub.can_proceed());
+    bus.writes.clear();
+    interrupt.levels.clear();
+    bus.failures_left = failures;
+    hub.on_safe_shutdown();
+    ASSERT_EQ(bus.writes.size(), failures == 0 ? 1U : 2U);
+    for (const auto &write : bus.writes)
+      EXPECT_EQ(write, (std::vector<uint8_t>{0x80, 0x40, 0x05}));
+    EXPECT_EQ(hub.status_has_warning(), failures == 2);
+    EXPECT_EQ(interrupt.levels, (std::vector<bool>{false, false}));
+    EXPECT_EQ(interrupt.flags, gpio::FLAG_OUTPUT);
+  }
+}
+
 TEST_F(GT911SleepTest, NoResetPinWakesChipBeforeReadingConfiguration) {
   RegisterBus bus;
   RecordingPin interrupt;
   GT911Touchscreen hub;
+  hub.set_wake_on_setup(true);
   hub.set_i2c_bus(&bus);
   hub.set_i2c_address(0x5D);
   hub.set_interrupt_pin(&interrupt);

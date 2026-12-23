@@ -16,13 +16,18 @@ class GT911ButtonListener {
 class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CDevice {
  public:
   /// With a reset pin the chip is reset with the interrupt pin held low, which selects address 0x5D, and the
-  /// rest of setup runs from timeouts. With INT alone, wake the chip first; with neither pin, set up immediately.
+  /// rest of setup runs from timeouts. Only wake via INT when sleep is configured and RESET is absent.
   void setup() override;
   void dump_config() override;
   bool can_proceed() override { return this->setup_done_; }
+  void set_wake_on_setup(bool enabled) { this->wake_on_setup_ = enabled; }
+  /// Terminal until restart. A failed transfer can be retried but touch reads stay stopped.
   void sleep();
 #ifdef USE_GT911_AUTO_SLEEP
-  void set_auto_sleep(bool enabled) { this->auto_sleep_ = enabled; }
+  void set_auto_sleep(bool enabled) {
+    this->auto_sleep_ = enabled;
+    this->wake_on_setup_ = enabled;
+  }
   void on_safe_shutdown() override;
 #endif
 
@@ -34,6 +39,7 @@ class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CD
 
  protected:
   void update_touches() override;
+  void send_sleep_command_();
 
   /// @brief Perform the internal setup routine for the GT911 touchscreen.
   ///
@@ -46,6 +52,7 @@ class GT911Touchscreen final : public touchscreen::Touchscreen, public i2c::I2CD
   void setup_internal_();
   /// @brief True if the touchscreen setup has completed successfully.
   bool setup_done_{false};
+  bool wake_on_setup_{false};
   bool sleep_requested_{false};
   bool sleeping_{false};
 #ifdef USE_GT911_AUTO_SLEEP

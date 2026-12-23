@@ -1,5 +1,5 @@
 substitutions:
-  interrupt_pin: "20"
+  interrupt_pin: "23"
   reset_pin: "21"
 
 packages:
